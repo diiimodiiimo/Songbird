@@ -9,11 +9,25 @@ const spotifyApi = new SpotifyWebApi({
   clientSecret: process.env.SPOTIPY_CLIENT_SECRET,
 })
 
+// In-memory caches (warm serverless instances avoid repeat Spotify + Supabase hits)
+let cachedToken: { token: string; expiresAt: number } | null = null
+const artistGenreCache = new Map<string, { genre: string | null; expiresAt: number }>()
+const historyCache = new Map<string, { data: HistoricalContext; expiresAt: number }>()
+const GENRE_TTL = 24 * 60 * 60 * 1000 // 24 hours
+const HISTORY_TTL = 5 * 60 * 1000 // 5 minutes
+
 async function getAccessToken() {
+  if (cachedToken && Date.now() < cachedToken.expiresAt) {
+    spotifyApi.setAccessToken(cachedToken.token)
+    return cachedToken.token
+  }
   try {
     const data = await spotifyApi.clientCredentialsGrant()
-    spotifyApi.setAccessToken(data.body.access_token)
-    return data.body.access_token
+    const token = data.body.access_token
+    const expiresInMs = ((data.body.expires_in || 3600) - 60) * 1000
+    cachedToken = { token, expiresAt: Date.now() + expiresInMs }
+    spotifyApi.setAccessToken(token)
+    return token
   } catch (error) {
     console.error('Error getting access token:', error)
     throw error
@@ -90,6 +104,11 @@ async function getHistoricalContext(
   currentArtists: string[],
   currentSong: string
 ): Promise<HistoricalContext> {
+  const cached = historyCache.get(userId)
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.data
+  }
+
   const supabase = getSupabase()
   
   const { data: allEntries } = await supabase
@@ -115,13 +134,15 @@ async function getHistoricalContext(
     ? new Date(oldestEntry.date).getFullYear() 
     : new Date().getFullYear()
   
-  return {
+  const result: HistoricalContext = {
     artistTotalPlays,
     songAppearedBefore: !!previousOccurrence,
     previousSongDate: previousOccurrence?.date,
     totalEntries: entries.length,
     userFirstEntryYear,
   }
+  historyCache.set(userId, { data: result, expiresAt: Date.now() + HISTORY_TTL })
+  return result
 }
 
 async function buildEntries(
@@ -135,19 +156,39 @@ async function buildEntries(
   const artistGenreMap: { [key: string]: string } = {}
   
   try {
-    await getAccessToken()
-    const uniqueArtists = Array.from(new Set(artists))
-    
-    for (const artist of uniqueArtists.slice(0, 10)) {
-      try {
-        const results = await spotifyApi.searchArtists(artist, { limit: 1 })
-        const spotifyArtist = results.body.artists?.items[0]
-        if (spotifyArtist?.genres && spotifyArtist.genres.length > 0) {
-          artistGenreMap[artist] = simplifyGenre(spotifyArtist.genres[0])
-        }
-      } catch (err) { /* continue */ }
+    const uniqueArtists = Array.from(new Set(artists)).slice(0, 5)
+    const now = Date.now()
+    const uncachedArtists: string[] = []
+
+    for (const artist of uniqueArtists) {
+      const cached = artistGenreCache.get(artist.toLowerCase())
+      if (cached && now < cached.expiresAt) {
+        if (cached.genre) artistGenreMap[artist] = cached.genre
+      } else {
+        uncachedArtists.push(artist)
+      }
     }
-  } catch (err) { /* continue */ }
+
+    if (uncachedArtists.length > 0) {
+      await getAccessToken()
+      await Promise.all(
+        uncachedArtists.map(async (artist) => {
+          try {
+            const results = await spotifyApi.searchArtists(artist, { limit: 1 })
+            const spotifyArtist = results.body.artists?.items[0]
+            const genre =
+              spotifyArtist?.genres && spotifyArtist.genres.length > 0
+                ? simplifyGenre(spotifyArtist.genres[0])
+                : null
+            artistGenreCache.set(artist.toLowerCase(), { genre, expiresAt: now + GENRE_TTL })
+            if (genre) artistGenreMap[artist] = genre
+          } catch {
+            // ignore individual lookup errors
+          }
+        })
+      )
+    }
+  } catch { /* continue */ }
   
   for (let i = 0; i < artists.length; i++) {
     entries.push({
@@ -647,24 +688,105 @@ function generateJourneyNarrative(
 // ============================================================================
 
 function generateMultiYearNarrative(
-  entries: YearEntry[], 
+  entries: YearEntry[],
   people: string[],
-  history: HistoricalContext
+  history: HistoricalContext,
+  releaseDates: string[] = [],
+  popularities: number[] = []
 ): string {
   if (entries.length === 0) return ''
   if (entries.length === 1) return generateSingleDayNarrative(entries, people, history)
-  
-  // Shuffle templates and try each until one works
-  const shuffled = [...multiYearTemplates].sort(() => Math.random() - 0.5)
-  
-  for (const template of shuffled) {
-    const result = template(entries, people, history)
-    if (result) return result
+
+  const insights: string[] = []
+  const spanYears = Math.max(...entries.map((e) => e.year)) - Math.min(...entries.map((e) => e.year))
+
+  // 1. Check for repeat artist on this exact calendar date across years
+  const dateArtistCounts: Record<string, number[]> = {}
+  entries.forEach((e) => {
+    if (!dateArtistCounts[e.artist]) dateArtistCounts[e.artist] = []
+    dateArtistCounts[e.artist].push(e.year)
+  })
+  const repeatOnDate = Object.entries(dateArtistCounts).find(([, yrs]) => yrs.length >= 2)
+  if (repeatOnDate) {
+    const [artist, yrs] = repeatOnDate
+    const total = history.artistTotalPlays[artist] || yrs.length
+    insights.push(
+      `${artist} showed up on this exact date in both ${yrs.sort().join(' and ')} — one of ${total} total days you've logged them.`
+    )
   }
-  
-  // Fallback
-  const newest = entries[0]
-  return `"${newest.song}" by ${newest.artist} this year. ${entries.slice(1).map(e => `${e.year}: ${e.artist}`).join(', ')} before.`
+
+  // 2. Compare all-time staple vs one-off chapter across the years shown
+  if (insights.length === 0) {
+    const withTotals = entries.map((e) => ({
+      ...e,
+      total: history.artistTotalPlays[e.artist] || 1,
+    }))
+    const mostPlayed = [...withTotals].sort((a, b) => b.total - a.total)[0]
+    const rarest = [...withTotals].sort((a, b) => a.total - b.total)[0]
+
+    if (mostPlayed && rarest && mostPlayed.artist !== rarest.artist && mostPlayed.total >= 5 && rarest.total <= 2) {
+      insights.push(
+        `Across ${spanYears + 1} years of this date, ${mostPlayed.artist} (${mostPlayed.year}) is an all-time staple with ${mostPlayed.total} logs — whereas ${rarest.artist} (${rarest.year}) was a rare ${rarest.total === 1 ? 'one-off' : 'brief'} chapter.`
+      )
+    } else if (mostPlayed && mostPlayed.total >= 8) {
+      insights.push(
+        `${mostPlayed.artist} from ${mostPlayed.year} is the heavyweight on this date — you've logged them ${mostPlayed.total} times overall.`
+      )
+    }
+  }
+
+  // 3. Era / release-year drift across these memories
+  const parsedReleaseYears = releaseDates
+    .map((d) => {
+      const m = String(d || '').match(/^(\d{4})/)
+      return m ? parseInt(m[1], 10) : null
+    })
+    .filter((y): y is number => y !== null)
+
+  if (parsedReleaseYears.length >= 2) {
+    const oldest = Math.min(...parsedReleaseYears)
+    const newest = Math.max(...parsedReleaseYears)
+    if (newest - oldest >= 8) {
+      insights.push(
+        `Your picks on this date span ${newest - oldest} years of music history, from a ${oldest} release up to ${newest}.`
+      )
+    }
+  }
+
+  // 4. Genre shift if distinct genres exist
+  const genres = entries.map((e) => e.genre).filter((g): g is string => Boolean(g))
+  const uniqueGenres = Array.from(new Set(genres))
+  if (insights.length < 2 && uniqueGenres.length >= 2) {
+    insights.push(
+      `This date has swung between ${uniqueGenres[0]} and ${uniqueGenres[1]} over the years.`
+    )
+  }
+
+  // 5. Mainstream vs deep cuts signal
+  if (insights.length < 2 && popularities.length >= 2) {
+    const avgPop = Math.round(popularities.reduce((a, b) => a + b, 0) / popularities.length)
+    if (avgPop <= 45) {
+      insights.push(`Historically a deep-cuts date for you (avg. popularity ${avgPop}/100).`)
+    } else if (avgPop >= 75) {
+      insights.push(`You've leaned toward big mainstream tracks on this date (avg. popularity ${avgPop}/100).`)
+    }
+  }
+
+  // 6. People thread (natural phrasing instead of "X involved")
+  if (people.length > 0 && insights.length < 2) {
+    const uniquePeople = Array.from(new Set(people))
+    insights.push(
+      uniquePeople.length === 1
+        ? `${uniquePeople[0]} shows up in your memories for this day.`
+        : `${uniquePeople.slice(0, 2).join(' and ')} are part of your story on this date.`
+    )
+  }
+
+  if (insights.length > 0) {
+    return insights.slice(0, 2).join(' ')
+  }
+
+  return `${entries.length} different years captured on this date — ${entries.length} distinct artists, never repeating the same sound twice.`
 }
 
 function generateRecentNarrative(
@@ -712,6 +834,8 @@ export async function POST(request: Request) {
       notes,
       context,
       entryCount,
+      releaseDate,
+      popularity,
     } = await request.json()
 
     if (!artists || !Array.isArray(artists) || artists.length === 0) {
@@ -752,7 +876,13 @@ export async function POST(request: Request) {
 
     const uniqueYears = Array.from(new Set(yearsList))
     if (uniqueYears.length > 1) {
-      insight = generateMultiYearNarrative(entries, peopleList, history)
+      insight = generateMultiYearNarrative(
+        entries,
+        peopleList,
+        history,
+        Array.isArray(releaseDate) ? releaseDate : [],
+        Array.isArray(popularity) ? popularity : []
+      )
     } else {
       insight = generateSingleDayNarrative(entries, peopleList, history)
     }

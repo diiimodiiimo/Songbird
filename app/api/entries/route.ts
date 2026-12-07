@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
-import { auth, currentUser } from '@clerk/nextjs/server'
+import { auth } from '@clerk/nextjs/server'
 import { getSupabase } from '@/lib/supabase'
+import { getUserIdFromClerk } from '@/lib/clerk-sync'
 import { checkRateLimit, getRateLimitHeaders } from '@/lib/rate-limit'
 import { canCreateEntry } from '@/lib/paywall'
 
@@ -9,46 +10,6 @@ function generateId(): string {
   const timestamp = Date.now().toString(36)
   const randomPart = Math.random().toString(36).substring(2, 10)
   return `c${timestamp}${randomPart}`
-}
-
-/**
- * Get Supabase user ID directly from Clerk email
- * Bypasses Clerk ID mapping - goes straight to Supabase
- */
-async function getUserIdFromClerkEmail(): Promise<string | null> {
-  try {
-    const clerkUser = await currentUser()
-    if (!clerkUser?.emailAddresses?.[0]?.emailAddress) {
-      console.error('[entries] No Clerk email found')
-      return null
-    }
-
-    const email = clerkUser.emailAddresses[0].emailAddress
-    const supabase = getSupabase()
-
-    // Query Supabase directly by email
-    const { data: user, error } = await supabase
-      .from('users')
-      .select('id')
-      .eq('email', email)
-      .maybeSingle()
-
-    if (error) {
-      console.error('[entries] Supabase query error:', error)
-      return null
-    }
-
-    if (!user) {
-      console.error('[entries] User not found in Supabase for email:', email)
-      return null
-    }
-
-    console.log('[entries] Found Supabase user:', user.id, 'for email:', email)
-    return user.id
-  } catch (error: any) {
-    console.error('[entries] Error getting Supabase user:', error)
-    return null
-  }
 }
 
 export async function GET(request: Request) {
@@ -65,7 +26,7 @@ export async function GET(request: Request) {
       return rateLimitResult.response!
     }
 
-    const dbUserId = await getUserIdFromClerkEmail()
+    const dbUserId = await getUserIdFromClerk(clerkUserId)
     if (!dbUserId) {
       console.error('[entries] GET: Failed to get Supabase user ID')
       return NextResponse.json({ error: 'User not found in database' }, { status: 404 })
@@ -216,7 +177,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
-    const userId = await getUserIdFromClerkEmail()
+    const userId = await getUserIdFromClerk(clerkUserId)
     if (!userId) {
       console.error('[entries] POST: Failed to get Supabase user ID')
       return NextResponse.json({ error: 'User not found in database' }, { status: 404 })

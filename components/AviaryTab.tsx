@@ -47,39 +47,28 @@ export default function AviaryTab() {
 
   return (
     <div>
-      {/* Header */}
-      <header className="text-center mb-2 px-4 pt-2">
-        <h1 className="text-2xl sm:text-3xl font-bold text-text mb-1">The Aviary</h1>
-        <p className="text-text-muted text-sm sm:text-base">
-          {subTab === 'flock' 
-            ? 'See what your flock is listening to'
-            : 'What the whole community is vibing to'
-          }
-        </p>
-      </header>
-
       {/* Sub-tab toggle */}
-      <div className="flex justify-center px-4 mb-6">
-        <div className="inline-flex bg-surface rounded-lg p-1 gap-1">
+      <div className="flex justify-center mb-5">
+        <div className="inline-flex bg-surface/80 border border-white/[0.07] rounded-lg p-0.5 gap-1">
           <button
             onClick={() => setSubTab('flock')}
-            className={`px-5 py-2 rounded-md text-sm font-medium transition-colors ${
+            className={`px-4 py-1.5 rounded-md text-xs font-medium transition-colors ${
               subTab === 'flock'
                 ? 'bg-primary text-white'
                 : 'text-text-muted hover:text-text'
             }`}
           >
-            🪺 Flock
+            Your Flock
           </button>
           <button
             onClick={() => setSubTab('community')}
-            className={`px-5 py-2 rounded-md text-sm font-medium transition-colors ${
+            className={`px-4 py-1.5 rounded-md text-xs font-medium transition-colors ${
               subTab === 'community'
                 ? 'bg-primary text-white'
                 : 'text-text-muted hover:text-text'
             }`}
           >
-            🌍 Community
+            Community
           </button>
         </div>
       </div>
@@ -88,21 +77,17 @@ export default function AviaryTab() {
       {subTab === 'flock' && (
         <>
           {loading ? (
-            <div className="flex flex-col items-center justify-center min-h-[50vh] gap-4">
-              <div className="w-16 h-16 relative">
-                <div className="absolute inset-0 rounded-full border-4 border-primary/20" />
-                <div className="absolute inset-0 rounded-full border-4 border-primary border-t-transparent animate-spin" />
-              </div>
-              <p className="text-text-muted animate-pulse">Gathering the flock...</p>
+            <div className="flex flex-col items-center justify-center min-h-[45vh] gap-3">
+              <div className="w-8 h-8 rounded-full border-2 border-white/10 border-t-accent animate-spin" />
+              <p className="text-sm text-text-muted">Gathering the flock...</p>
             </div>
           ) : error ? (
-            <div className="flex flex-col items-center justify-center min-h-[50vh] gap-4 text-center px-4">
-              <div className="text-5xl">🐦‍⬛</div>
-              <h2 className="text-xl font-bold text-text">Oops! Something went wrong</h2>
-              <p className="text-text-muted max-w-sm">{error}</p>
+            <div className="flex flex-col items-center justify-center min-h-[45vh] gap-3 text-center px-4">
+              <h2 className="font-title text-xl text-text">Couldn't load the Aviary</h2>
+              <p className="text-sm text-text-muted max-w-sm">{error}</p>
               <button
                 onClick={fetchAviaryData}
-                className="mt-4 px-6 py-3 bg-primary text-bg rounded-xl font-semibold hover:bg-primary/90 transition-all hover:scale-105 active:scale-95"
+                className="mt-2 px-5 py-2.5 bg-primary text-white rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors"
               >
                 Try Again
               </button>

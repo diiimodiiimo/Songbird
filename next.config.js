@@ -14,7 +14,7 @@ const nextConfig = {
     NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL: '/',
   },
   images: {
-    ...(isCapacitorBuild && { unoptimized: true }),
+    unoptimized: true,
     remotePatterns: [
       {
         protocol: 'https',

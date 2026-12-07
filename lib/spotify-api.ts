@@ -47,6 +47,8 @@ export async function getSpotifyToken(): Promise<string> {
   return cachedToken.value
 }
 
+import { canonicalSongKey } from './song-normalize'
+
 export interface SpotifyTrackResult {
   id: string
   name: string
@@ -72,6 +74,19 @@ const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000
 const SEARCH_CACHE_MAX_ENTRIES = 500
 const searchCache = new Map<string, CachedSearch>()
 
+function scoreTrackCandidate(raw: any): number {
+  let score = 0
+  const albumType = raw.album?.album_type
+  // Prefer full album release over single or compilation
+  if (albumType === 'album') score += 30
+  else if (albumType === 'single') score += 15
+  // Prefer explicit over clean when same song appears twice
+  if (raw.explicit) score += 5
+  // Popularity tiebreaker (0-100 scaled down)
+  score += (Number(raw.popularity) || 0) * 0.2
+  return score
+}
+
 export async function searchTracks(query: string, limit = 8): Promise<SpotifyTrackResult[]> {
   const cacheKey = `${query.toLowerCase().trim()}::${limit}`
   const cached = searchCache.get(cacheKey)
@@ -80,7 +95,9 @@ export async function searchTracks(query: string, limit = 8): Promise<SpotifyTra
   }
 
   const token = await getSpotifyToken()
-  const params = new URLSearchParams({ q: query, type: 'track', limit: String(limit) })
+  // Fetch extra candidates so deduplicating Single vs Album still returns `limit` results
+  const fetchLimit = Math.min(20, Math.max(limit * 2, 16))
+  const params = new URLSearchParams({ q: query, type: 'track', limit: String(fetchLimit) })
   const res = await fetch(`https://api.spotify.com/v1/search?${params}`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: 'no-store',
@@ -93,18 +110,39 @@ export async function searchTracks(query: string, limit = 8): Promise<SpotifyTra
   }
 
   const data = await res.json()
-  const tracks: SpotifyTrackResult[] = (data.tracks?.items || []).map((track: any) => ({
-    id: track.id,
-    name: track.name,
-    artist: track.artists?.[0]?.name || 'Unknown',
-    album: track.album?.name || '',
-    albumArt: track.album?.images?.[0]?.url || '',
-    durationMs: track.duration_ms,
-    explicit: track.explicit,
-    popularity: track.popularity,
-    releaseDate: track.album?.release_date,
-    uri: track.uri,
-  }))
+  const rawItems: any[] = data.tracks?.items || []
+
+  // Deduplicate identical songs (e.g. Single vs Album, Clean vs Explicit)
+  const bestByKey = new Map<string, { raw: any; score: number; firstIndex: number }>()
+  rawItems.forEach((raw, index) => {
+    const artist = raw.artists?.[0]?.name || 'Unknown'
+    const key = canonicalSongKey(raw.name || '', artist)
+    const score = scoreTrackCandidate(raw)
+    const existing = bestByKey.get(key)
+    if (!existing || score > existing.score) {
+      bestByKey.set(key, {
+        raw,
+        score,
+        firstIndex: existing ? existing.firstIndex : index,
+      })
+    }
+  })
+
+  const tracks: SpotifyTrackResult[] = Array.from(bestByKey.values())
+    .sort((a, b) => a.firstIndex - b.firstIndex)
+    .slice(0, limit)
+    .map(({ raw: track }) => ({
+      id: track.id,
+      name: track.name,
+      artist: track.artists?.[0]?.name || 'Unknown',
+      album: track.album?.name || '',
+      albumArt: track.album?.images?.[0]?.url || '',
+      durationMs: track.duration_ms,
+      explicit: track.explicit,
+      popularity: track.popularity,
+      releaseDate: track.album?.release_date,
+      uri: track.uri,
+    }))
 
   if (searchCache.size >= SEARCH_CACHE_MAX_ENTRIES) {
     const oldestKey = searchCache.keys().next().value

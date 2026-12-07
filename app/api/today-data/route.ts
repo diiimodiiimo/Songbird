@@ -58,18 +58,18 @@ export async function GET(request: Request) {
 
     // Run queries in parallel using Supabase
     const [entriesResult, existingEntryResult, friendsResult] = await Promise.all([
-      // Get all entries for streak + on-this-day
+      // Lightweight columns only (no notes) for streak + on-this-day
       supabase
         .from('entries')
-        .select('id, date, songTitle, artist, albumArt, notes')
+        .select('id, date, songTitle, artist, albumArt')
         .eq('userId', dbUserId)
         .order('date', { ascending: false }),
 
-      // Check for existing entry on selected date
+      // Check for existing entry on selected date (include album art/color/mood for Today card)
       supabase
         .from('entries')
         .select(`
-          id, songTitle, artist, notes,
+          id, songTitle, artist, albumTitle, albumArt, albumColor, mood, durationMs, notes,
           person_references (id, name)
         `)
         .eq('userId', dbUserId)
@@ -157,6 +157,11 @@ export async function GET(request: Request) {
           id: existingEntryResult.data.id,
           songTitle: existingEntryResult.data.songTitle,
           artist: existingEntryResult.data.artist,
+          albumTitle: existingEntryResult.data.albumTitle || null,
+          albumArt: existingEntryResult.data.albumArt || null,
+          albumColor: existingEntryResult.data.albumColor || null,
+          mood: existingEntryResult.data.mood || null,
+          durationMs: existingEntryResult.data.durationMs || null,
           notes: existingEntryResult.data.notes || '',
           people: (existingEntryResult.data.person_references || []).map((p: any) => ({
             id: p.id,

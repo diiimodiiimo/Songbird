@@ -14,8 +14,10 @@ import SpotifyAttribution from './SpotifyAttribution'
 import MilestoneModal from './MilestoneModal'
 import { UpgradePrompt } from './UpgradePrompt'
 import InfoTooltip from './InfoTooltip'
+import PreviewButton from './PreviewButton'
+import { useTheme, getBirdLogo } from '@/lib/theme'
 import { getLocalDateString, isToday as isTodayLocal, parseLocalDate, getLocalStartOfDay } from '@/lib/date-utils'
-import { extractAlbumColor } from '@/lib/album-color'
+import { extractAlbumColor, albumTintStyle } from '@/lib/album-color'
 
 interface Track {
   id: string
@@ -32,9 +34,10 @@ interface Track {
 
 export default function AddEntryTab() {
   const { user, isLoaded, isSignedIn } = useUser()
+  const { currentTheme } = useTheme()
   const router = useRouter()
   const [showForm, setShowForm] = useState(false)
-  const [showWrappedBanner, setShowWrappedBanner] = useState(true)
+  const [showYearWrapped, setShowYearWrapped] = useState(false)
   const [date, setDate] = useState(getLocalDateString())
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
@@ -56,7 +59,17 @@ export default function AddEntryTab() {
     currentCount?: number;
     limit?: number;
   } | null>(null)
-  const [existingEntry, setExistingEntry] = useState<{ id: string; songTitle: string; artist: string; notes?: string } | null>(null)
+  const [existingEntry, setExistingEntry] = useState<{
+    id: string
+    songTitle: string
+    artist: string
+    albumTitle?: string | null
+    albumArt?: string | null
+    albumColor?: string | null
+    mood?: string | null
+    durationMs?: number | null
+    notes?: string
+  } | null>(null)
   const [checkingEntry, setCheckingEntry] = useState(true) // Start true for initial load
   const [showFlyingAnimation, setShowFlyingAnimation] = useState(false)
   const [animateSwipeIn, setAnimateSwipeIn] = useState(false)
@@ -159,8 +172,14 @@ export default function AddEntryTab() {
           id: data.existingEntry.id,
           songTitle: data.existingEntry.songTitle,
           artist: data.existingEntry.artist,
+          albumTitle: data.existingEntry.albumTitle || null,
+          albumArt: data.existingEntry.albumArt || null,
+          albumColor: data.existingEntry.albumColor || null,
+          mood: data.existingEntry.mood || null,
+          durationMs: data.existingEntry.durationMs || null,
           notes: data.existingEntry.notes || '',
         })
+        setSelectedMood(data.existingEntry.mood || null)
         setNotes(data.existingEntry.notes || '')
         if (data.existingEntry.mentions && data.existingEntry.mentions.length > 0) {
           setMentionedUsers(data.existingEntry.mentions)
@@ -366,158 +385,195 @@ export default function AddEntryTab() {
           </div>
         )}
 
+        {/* Full-screen Year Wrapped overlay */}
+        {showYearWrapped && (
+          <div className="fixed inset-0 z-50 bg-bg">
+            <WrappedTab onClose={() => setShowYearWrapped(false)} />
+          </div>
+        )}
+
         {/* Top Row: Full date with year */}
         <div className="mb-6">
-          <h1 className="text-2xl sm:text-3xl font-bold text-text">
+          <p className="text-xs uppercase tracking-widest text-text-muted mb-1">
+            {existingEntry ? "Today's record" : 'Daily journal'}
+          </p>
+          <h1 className="font-title text-3xl font-normal tracking-tight text-text leading-tight">
             {fullDateString}
           </h1>
         </div>
 
-        {/* Prompt */}
-        <p className="text-text/70 text-base sm:text-lg mb-8 text-center">
-          {existingEntry ? "Today's song" : "How will we remember today?"}
-        </p>
-
-        {/* Social urgency indicator */}
+        {/* Social presence indicator */}
         {!existingEntry && friendsWhoLoggedToday.length > 0 && (
-          <div className="mb-6 bg-surface/50 rounded-xl p-4 border border-accent/20">
+          <div className="mb-6 bg-surface/60 rounded-xl px-4 py-3 border border-white/[0.07]">
             <div className="flex items-center gap-3">
               <div className="flex -space-x-2">
                 {friendsWhoLoggedToday.slice(0, 3).map((friend) => (
                   <div
                     key={friend.id}
-                    className="w-8 h-8 rounded-full bg-accent/30 border-2 border-bg overflow-hidden"
+                    className="w-7 h-7 rounded-full bg-card border-2 border-bg overflow-hidden"
                   >
                     {friend.image ? (
                       <Image
                         src={friend.image}
                         alt={friend.name}
-                        width={32}
-                        height={32}
+                        width={28}
+                        height={28}
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <div className="w-full h-full flex items-center justify-center text-xs font-bold text-accent">
+                      <div className="w-full h-full flex items-center justify-center text-[11px] font-medium text-accent">
                         {friend.name.charAt(0).toUpperCase()}
                       </div>
                     )}
                   </div>
                 ))}
               </div>
-              <div className="flex-1 text-sm text-text/70">
-                {friendsWhoLoggedToday[0].username || friendsWhoLoggedToday[0].name}{friendsWhoLoggedToday.length > 1 && <> and {friendsWhoLoggedToday.length - 1} {friendsWhoLoggedToday.length === 2 ? 'other' : 'others'}</>} posted today
+              <div className="flex-1 text-[13px] text-text-muted">
+                <span className="text-text font-medium">
+                  {friendsWhoLoggedToday[0].username || friendsWhoLoggedToday[0].name}
+                </span>
+                {friendsWhoLoggedToday.length > 1 && (
+                  <> and {friendsWhoLoggedToday.length - 1} {friendsWhoLoggedToday.length === 2 ? 'other' : 'others'}</>
+                )}{' '}
+                logged today
               </div>
             </div>
           </div>
         )}
 
-        {/* SongBird CTA - Always show, either to add or to edit */}
-        <div className={`flex flex-col items-center mb-8 ${showFlyingAnimation ? 'pointer-events-none' : ''}`}>
-          <div className="relative">
-            {/* Music note trails - appear when flying */}
-            {showFlyingAnimation && (
-              <>
-                <span 
-                  className="absolute top-1/2 left-1/2 text-2xl text-primary animate-note-trail"
-                  style={{ animationDelay: '0.05s' }}
-                >
-                  ♪
-                </span>
-                <span 
-                  className="absolute top-1/3 left-1/3 text-xl text-accent animate-note-trail"
-                  style={{ animationDelay: '0.15s' }}
-                >
-                  ♫
-                </span>
-                <span 
-                  className="absolute top-2/3 left-2/3 text-lg text-primary animate-note-trail"
-                  style={{ animationDelay: '0.25s' }}
-                >
-                  ♪
-                </span>
-              </>
-            )}
-            
-            <button
-              onClick={(e) => {
-                e.preventDefault()
-                e.stopPropagation()
-                setShowFlyingAnimation(true)
-                // Bird flies off (0.5s) then form swipes in (0.4s)
-                setTimeout(() => {
-                  setAnimateSwipeIn(true)
-                  setShowForm(true)
-                  setShowFlyingAnimation(false)
-                  // Reset swipe animation flag after it plays
-                  setTimeout(() => setAnimateSwipeIn(false), 500)
-                }, 600)
-              }}
-              className={`group relative transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-accent/50 rounded-full
-                ${showFlyingAnimation ? 'animate-bird-flyoff' : 'hover:scale-105 active:scale-95'}
-              `}
-              aria-label={existingEntry ? "Edit today's song" : "Add today's song"}
-              type="button"
-              disabled={showFlyingAnimation}
-            >
-              {/* Subtle idle animation - pulse/glow */}
-              <div 
-                className={`transition-all ${showFlyingAnimation ? '' : 'animate-pulse group-hover:drop-shadow-[0_0_20px_rgba(255,255,255,0.5)] group-hover:animate-none'}`} 
-                style={{ animationDuration: '3s' }}
-              >
-                <ThemeBird size={144} state={showFlyingAnimation ? 'fly' : existingEntry ? 'proud' : 'bounce'} showParticles={false} />
-              </div>
-            </button>
-          </div>
-          
-          {/* Show entry info below bird if exists, otherwise show tap hint */}
-          {existingEntry ? (
-            <div className="mt-4 text-center">
-              <h3 className="text-xl font-bold text-text">{existingEntry.songTitle}</h3>
-              <p className="text-text/70">{existingEntry.artist}</p>
-              {existingEntry.notes && (
-                <p className="text-text/50 text-sm mt-2 max-w-md line-clamp-2">{existingEntry.notes}</p>
+        {/* Logged Today: Rich album-tinted record card OR Unlogged: Calm SongBird CTA */}
+        {existingEntry ? (
+          <div
+            style={albumTintStyle(existingEntry.albumColor)}
+            className="mb-8 bg-surface rounded-2xl p-5 border border-white/[0.08]"
+          >
+            <div className="flex items-start gap-4">
+              {existingEntry.albumArt && (
+                <Image
+                  src={existingEntry.albumArt}
+                  alt={existingEntry.songTitle}
+                  width={96}
+                  height={96}
+                  className="rounded-xl flex-shrink-0 border border-white/10 object-cover aspect-square"
+                />
               )}
-              <p className="mt-3 text-text/40 text-xs">Tap the bird to edit</p>
-            </div>
-          ) : (
-            <p 
-              className={`mt-3 text-text/50 text-sm transition-opacity duration-200 ${showFlyingAnimation ? 'opacity-0' : 'animate-pulse'}`} 
-              style={{ animationDuration: '2s' }}
-            >
-              Tap the songbird to log your song
-            </p>
-          )}
-        </div>
-
-        {/* Wrapped Banner - Secondary, below bird */}
-        {showWrappedBanner && (
-          <div className="mt-8 bg-gradient-to-r from-primary/20 to-accent/20 border border-primary/30 rounded-xl p-4 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3 flex-1 min-w-0">
-              <span className="text-3xl flex-shrink-0">🎁</span>
-              <div className="min-w-0">
-                <p className="font-semibold text-white">Your Wrapped is Here!</p>
-                <p className="text-sm text-text/70">See your year in music</p>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="text-xs font-medium text-accent">Logged today</span>
+                  {existingEntry.mood && <span className="text-sm">{existingEntry.mood}</span>}
+                </div>
+                <h2 className="font-title text-2xl font-normal text-text leading-snug">
+                  {existingEntry.songTitle}
+                </h2>
+                <p className="text-sm text-text-muted mt-0.5">{existingEntry.artist}</p>
+                <div className="mt-3 flex items-center gap-3">
+                  <PreviewButton
+                    songTitle={existingEntry.songTitle}
+                    artist={existingEntry.artist}
+                    durationMs={existingEntry.durationMs || undefined}
+                    birdImage={getBirdLogo(currentTheme.id)}
+                    birdSize={42}
+                  />
+                  <SpotifyAttribution variant="minimal" />
+                </div>
               </div>
             </div>
+
+            {existingEntry.notes && (
+              <p className="mt-4 pt-4 border-t border-white/[0.07] text-[14px] text-text/85 leading-relaxed">
+                {existingEntry.notes}
+              </p>
+            )}
+
+            <div className="mt-4 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowForm(true)}
+                className="px-3.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium text-text transition-colors"
+              >
+                Edit entry
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className={`flex flex-col items-center py-8 mb-6 ${showFlyingAnimation ? 'pointer-events-none' : ''}`}>
+            <p className="text-text-muted text-sm mb-6 text-center">
+              How will you remember today?
+            </p>
+            <div className="relative">
+              {showFlyingAnimation && (
+                <>
+                  <span
+                    className="absolute top-1/2 left-1/2 text-2xl text-primary animate-note-trail"
+                    style={{ animationDelay: '0.05s' }}
+                  >
+                    ♪
+                  </span>
+                  <span
+                    className="absolute top-1/3 left-1/3 text-xl text-accent animate-note-trail"
+                    style={{ animationDelay: '0.15s' }}
+                  >
+                    ♫
+                  </span>
+                </>
+              )}
+
+              <button
+                onClick={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setShowFlyingAnimation(true)
+                  setTimeout(() => {
+                    setAnimateSwipeIn(true)
+                    setShowForm(true)
+                    setShowFlyingAnimation(false)
+                    setTimeout(() => setAnimateSwipeIn(false), 400)
+                  }, 380)
+                }}
+                className={`group relative transition-transform cursor-pointer focus:outline-none focus:ring-2 focus:ring-accent/40 rounded-full ${
+                  showFlyingAnimation ? 'animate-bird-flyoff' : 'hover:scale-105 active:scale-95'
+                }`}
+                aria-label="Log today's song"
+                type="button"
+                disabled={showFlyingAnimation}
+              >
+                <ThemeBird size={136} state={showFlyingAnimation ? 'fly' : 'idle'} showParticles={false} />
+              </button>
+            </div>
+
             <button
-              onClick={() => {
-                setShowWrappedBanner(false)
-                window.dispatchEvent(new CustomEvent('navigateToWrapped'))
-              }}
-              className="bg-primary hover:bg-primary/90 text-white px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex-shrink-0 whitespace-nowrap"
+              type="button"
+              onClick={() => setShowForm(true)}
+              className="mt-6 px-6 py-2.5 rounded-full bg-primary hover:bg-primary/90 text-white text-sm font-medium transition-colors"
             >
-              View →
+              Log today's song
             </button>
           </div>
         )}
+
+        {/* SongBird Wrapped entry card */}
+        <button
+          type="button"
+          onClick={() => setShowYearWrapped(true)}
+          className="w-full mt-4 bg-surface hover:bg-card border border-white/[0.08] rounded-2xl p-4 flex items-center justify-between gap-4 text-left transition-colors group"
+        >
+          <div className="min-w-0">
+            <p className="text-[11px] uppercase tracking-widest text-accent font-medium">
+              {today.getFullYear()} Wrapped
+            </p>
+            <p className="font-title text-lg text-text mt-0.5">
+              Your year in music is ready
+            </p>
+            <p className="text-[13px] text-text-muted mt-0.5">
+              Top artists, moods, era, and flock overlaps
+            </p>
+          </div>
+          <span className="text-text-muted group-hover:text-text group-hover:translate-x-0.5 transition-all text-lg flex-shrink-0">
+            →
+          </span>
+        </button>
       </div>
     )
-  }
-
-  const handleWrappedClick = () => {
-    // Navigate to insights tab - would need to be passed as prop from Dashboard
-    // For now, just hide the banner
-    setShowWrappedBanner(false)
   }
 
   const addPerson = (name: string) => {
@@ -692,21 +748,6 @@ export default function AddEntryTab() {
             }
           }
 
-          // Variable rewards (30% chance)
-          if (Math.random() < 0.3) {
-            const delighterTypes = [
-              { type: 'early_bird', message: 'Early bird! You logged earlier than usual today', icon: '🌅' },
-              { type: 'diverse_week', message: 'This is your most diverse week—5 different genres!', icon: '🎨' },
-              { type: 'first_time_artist', message: `First time logging ${selectedTrack.artist}! New territory.`, icon: '✨' },
-              { type: 'throwback', message: `A throwback! You haven't logged ${selectedTrack.artist} in a while`, icon: '⏪' },
-            ]
-            const randomDelighter = delighterTypes[Math.floor(Math.random() * delighterTypes.length)]
-            setTimeout(() => {
-              setShowDelighter(randomDelighter)
-              setTimeout(() => setShowDelighter(null), 4000)
-            }, 2000)
-          }
-          
           setMessage({ type: 'success', text: `${selectedTrack.name} by ${selectedTrack.artist} logged.` })
           setSelectedTrack(null)
           setQuery('')
@@ -779,66 +820,44 @@ export default function AddEntryTab() {
       )}
       
       <div>
-        <h3 className="text-xl font-semibold mb-4">Add a New Song of the Day</h3>
-        
-        <div className="mb-4">
-          <label className="block mb-2">Select a Date (You can pick any date)</label>
+        <div className="flex items-center justify-between gap-3 mb-5">
+          <h3 className="font-title text-2xl font-normal text-text">
+            {existingEntry ? 'Update song' : 'Log a song'}
+          </h3>
           <input
             type="date"
             value={date}
             onChange={(e) => setDate(e.target.value)}
             onClick={(e) => e.currentTarget.showPicker?.()}
-            className="w-full h-12 px-4 bg-card border border-primary rounded text-primary cursor-pointer appearance-none"
-            title="Click to change the date"
+            className="h-9 px-3 bg-surface border border-white/10 rounded-lg text-xs text-text-muted cursor-pointer focus:outline-none focus:border-accent/60"
+            title="Change date"
           />
-          <p className="text-sm text-primary/60 mt-1">
-            Currently selected: {new Date(date + 'T12:00:00').toLocaleDateString('en-US', { 
-              year: 'numeric', 
-              month: 'long', 
-              day: 'numeric' 
-            })}
-          </p>
-          
-          {checkingEntry ? (
-            <p className="text-sm text-primary/60 mt-1">Checking for existing entry...</p>
-          ) : existingEntry ? (
-            <div className="mt-2 p-3 bg-green-900/20 border border-green-500/40 rounded">
-              <p className="text-green-300 flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-green-400 flex-shrink-0" aria-hidden="true" />
-                <span>Logged for this day: <strong>{existingEntry.songTitle}</strong> by <strong>{existingEntry.artist}</strong></span>
-              </p>
-              <p className="text-sm text-green-300/70 mt-1 pl-4">
-                Pick a new song below to change it — your notes stay put.
-              </p>
-            </div>
-          ) : (
-            <div className="mt-2 p-3 bg-red-900/20 border border-red-500/40 rounded">
-              <p className="text-red-300 flex items-center gap-2 text-sm">
-                <span className="w-2 h-2 rounded-full bg-red-400 flex-shrink-0" aria-hidden="true" />
-                <span>Nothing logged for this day yet — add a song below.</span>
-              </p>
-            </div>
-          )}
         </div>
 
+        {!checkingEntry && existingEntry && (
+          <div className="mb-4 px-3.5 py-2.5 bg-surface/80 border border-white/[0.08] rounded-xl text-[13px] text-text-muted">
+            Currently logged: <span className="text-text font-medium">{existingEntry.songTitle}</span> by {existingEntry.artist}. Picking a new song keeps your notes.
+          </div>
+        )}
+
         <div className="mb-4">
-          <label className="block mb-2">Search for a Song on Spotify</label>
+          <label className="block text-xs font-medium text-text-muted mb-1.5">Search Spotify</label>
           <div className="relative">
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Start typing a song or artist..."
-              className="w-full h-12 px-4 pr-10 bg-card border border-primary rounded text-primary"
+              placeholder="Song title or artist..."
+              className="w-full h-12 px-4 pr-10 bg-surface border border-white/10 focus:border-accent/60 focus:outline-none rounded-xl text-text placeholder:text-text-muted/60 transition-colors"
             />
             {searching && (
               <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                <div className="w-4 h-4 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
+                <div className="w-4 h-4 border-2 border-white/20 border-t-accent rounded-full animate-spin" />
               </div>
             )}
           </div>
           {searchError && (
-            <p className="text-sm text-red-300 mt-1">Search failed. Check your connection and keep typing to retry.</p>
+            <p className="text-xs text-red-300 mt-1.5">Search failed. Check your connection and keep typing to retry.</p>
           )}
         </div>
 

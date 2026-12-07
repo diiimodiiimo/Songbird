@@ -88,6 +88,24 @@ export default function MemoryTab() {
   const [loadingFlightInsight, setLoadingFlightInsight] = useState(false)
   const [recentDaysOpen, setRecentDaysOpen] = useState(false)
   const [statsOpen, setStatsOpen] = useState(false)
+  const [touchStart, setTouchStart] = useState<{ x: number; y: number } | null>(null)
+
+  const handleOnThisDayTouchStart = (e: React.TouchEvent) => {
+    const t = e.targetTouches[0]
+    setTouchStart({ x: t.clientX, y: t.clientY })
+  }
+
+  const handleOnThisDayTouchEnd = (e: React.TouchEvent) => {
+    if (!touchStart) return
+    const t = e.changedTouches[0]
+    const dx = touchStart.x - t.clientX
+    const dy = touchStart.y - t.clientY
+    setTouchStart(null)
+    // Only trigger on a clear horizontal swipe so vertical scrolling is untouched
+    if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      setSelectedDate((prev) => shiftDate(prev, dx > 0 ? 1 : -1))
+    }
+  }
 
   // Fetch On This Day entries
   useEffect(() => {
@@ -330,20 +348,21 @@ export default function MemoryTab() {
 
   return (
     <div className="max-w-5xl mx-auto px-3 sm:px-4 py-4 sm:py-8">
-      {/* On This Day Section - FIRST */}
-      <div className="mb-12">
-        <h2 className="text-2xl sm:text-3xl font-bold mb-6">On This Day</h2>
+      {/* On This Day Section - FIRST (swipe left/right to move one day at a time) */}
+      <div
+        className="mb-12"
+        onTouchStart={handleOnThisDayTouchStart}
+        onTouchEnd={handleOnThisDayTouchEnd}
+      >
+        <h2 className="text-2xl font-medium tracking-tight mb-4 text-text">On This Day</h2>
         
         {/* Date Picker */}
-        <div className="bg-surface rounded-xl p-6 mb-6">
-          <label className="block text-text/70 mb-3 text-center">
-            What happened on this day?
-          </label>
-          <div className="flex items-center justify-center gap-2">
+        <div className="bg-surface border border-white/[0.07] rounded-2xl p-4 mb-5">
+          <div className="flex items-center justify-between gap-2">
             <button
               onClick={() => setSelectedDate(shiftDate(selectedDate, -1))}
               aria-label="Previous day"
-              className="w-11 h-11 flex items-center justify-center rounded-lg bg-bg text-text/70 hover:text-accent hover:bg-bg/70 transition-colors text-xl"
+              className="w-10 h-10 flex items-center justify-center rounded-xl bg-bg/80 border border-white/[0.07] text-text-muted hover:text-text transition-colors text-lg"
             >
               ‹
             </button>
@@ -351,28 +370,29 @@ export default function MemoryTab() {
               type="date"
               value={selectedDate}
               onChange={(e) => setSelectedDate(e.target.value)}
-              className="bg-bg rounded-lg px-4 py-3 text-text border border-transparent focus:border-accent outline-none transition-colors"
+              className="bg-bg/80 border border-white/[0.07] rounded-xl px-3.5 py-2 text-sm text-text focus:border-accent/60 outline-none transition-colors"
             />
             <button
               onClick={() => setSelectedDate(shiftDate(selectedDate, 1))}
               aria-label="Next day"
-              className="w-11 h-11 flex items-center justify-center rounded-lg bg-bg text-text/70 hover:text-accent hover:bg-bg/70 transition-colors text-xl"
+              className="w-10 h-10 flex items-center justify-center rounded-xl bg-bg/80 border border-white/[0.07] text-text-muted hover:text-text transition-colors text-lg"
             >
               ›
             </button>
           </div>
           
-          {/* Notes Toggle */}
-          <div className="flex items-center justify-center gap-2 mt-4">
-            <label className="text-sm text-text/70 cursor-pointer flex items-center gap-2">
+          {/* Notes Toggle + Swipe hint */}
+          <div className="flex items-center justify-between mt-3 pt-3 border-t border-white/[0.06]">
+            <label className="text-xs text-text-muted cursor-pointer flex items-center gap-2">
               <input
                 type="checkbox"
                 checked={showNotes}
                 onChange={(e) => setShowNotes(e.target.checked)}
-                className="w-4 h-4 rounded border-surface bg-bg text-accent focus:ring-accent focus:ring-2"
+                className="w-3.5 h-3.5 rounded border-surface bg-bg text-accent focus:ring-accent"
               />
               Show notes
             </label>
+            <span className="text-[11px] text-text-muted/70">Swipe to change day</span>
           </div>
         </div>
 
